@@ -1,0 +1,16 @@
+venv/
+__pycache__/
+*.pyc
+
+# Local secrets and runtime state. Never commit these.
+d_bridge_config.json
+d_bridge_trade_history.json
+d_bridge_trade_history.json.tmp
+
+# Throwaway diagnostics
+_probe*.py
+_probe*.txt
+_verify*
+_diag*
+_test*
+*.log

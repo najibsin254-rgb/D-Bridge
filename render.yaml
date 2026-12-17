@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: d-bridge
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn d_bridge:app --host 0.0.0.0 --port $PORT
+    envVars:
+      # Public URL of this service. Must match what you register at Deriv.
+      - key: D_BRIDGE_PUBLIC_URL
+        sync: false
+      # Your Deriv OAuth App ID (non-secret, but keep it out of the repo).
+      - key: D_BRIDGE_APP_ID
+        sync: false
+      # Leave BOTH unset until you have run a demo trade successfully.
+      - key: D_BRIDGE_TRADING_ENABLED
+        sync: false
+      - key: D_BRIDGE_TRADING
+        sync: false
