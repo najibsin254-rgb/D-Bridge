@@ -23,10 +23,54 @@ the local setup that ends users follow.
 | File | Role |
 |---|---|
 | `d_bridge.py` | FastAPI service: OAuth, balances, `/trade`, settlement, history |
-| `d_bridge_panel.mq5` | MT5 panel (CALL / PUT, stake, expiry) — lives in your MT5 `Experts` folder |
+| `Binary/D_Bridge_Connector.mq5` | **The connector.** Expert Advisor that performs all HTTP and places contracts |
+| `Binary/D_Bridge_Panel.mq5` | Optional chart panel (indicator) — CALL / PUT buttons, stake, expiry |
+| `Binary/D_Bridge.mqh` | Include library so your own EA or indicator can place trades |
 | `START-D-BRIDGE.bat` | Windows launcher: builds its own environment on first run |
 | `INSTALL.md` | End-user setup guide |
 | `ws_probe.py` | Throwaway diagnostic for WebSocket closure codes |
+
+## The MT5 side
+
+MQL5 forbids `WebRequest` and sockets inside indicators (error 4014), so the
+piece that talks to the network must be an Expert Advisor. That shapes the
+install:
+
+```
+Binary/D_Bridge_Connector.mq5   ->  MQL5\Experts\Binary\    (does the work)
+Binary/D_Bridge_Panel.mq5       ->  MQL5\Indicators\Binary\ (the buttons)
+Binary/D_Bridge.mqh             ->  MQL5\Include\Binary\    (for your own EAs)
+```
+
+Attach **one** copy of the connector to any single chart and leave it running.
+It carries `ApiBaseUrl` and `ApiToken`. Its chart is irrelevant — it only
+relays.
+
+Because the panel is an indicator, it does not occupy the one-EA-per-chart
+slot, so it can sit on the same chart as your own strategy.
+
+Request flow:
+
+```
+panel click  ->  dbridge_request.txt  ->  connector (WebRequest)  ->  D-Bridge
+                                              |
+panel display  <-  dbridge_status.txt  <-  answer
+```
+
+### Driving it from your own strategy
+
+```cpp
+#include <Binary/D_Bridge.mqh>
+
+int OnInit()  { DBridgeInit(); return INIT_SUCCEEDED; }
+void OnTick() { if (signal) DBridgeTrade("CALL", 1.00, 5); }
+void OnTimer() {
+   DBridgePoll();
+   if (DBridgeHasNewResult())
+      Print("Settled: ", DBridgeLastMessage());
+}
+```
+
 
 ## Run locally
 

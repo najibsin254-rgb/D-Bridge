@@ -53,21 +53,50 @@ In MetaTrader 5:
 
 Do this once. Without it, the panel cannot place any trade.
 
-## Step 4 — Install the panel
+## Step 4 — Install the three MT5 files
+
+`WebRequest` is forbidden inside indicators, so the piece that does the network
+work must be an Expert Advisor. That is why there are three files.
 
 1. In MetaTrader: **File → Open Data Folder**
-2. Open `MQL5\Experts\`
-3. Copy `d_bridge_panel.mq5` into that folder
-4. In MetaTrader press **F4** to open MetaEditor
-5. Open `d_bridge_panel.mq5` and press **F7** to compile
-6. Go back to MetaTrader — the panel appears in the Navigator
+2. Copy the files from the `Binary` folder in this package:
 
-## Step 5 — Attach the panel
+   | From | To |
+   |---|---|
+   | `Binary/D_Bridge_Connector.mq5` | `MQL5\Experts\Binary\` |
+   | `Binary/D_Bridge_Panel.mq5` | `MQL5\Indicators\Binary\` |
+   | `Binary/D_Bridge.mqh` | `MQL5\Include\Binary\` |
 
-1. Drag **d_bridge_panel** onto a chart
-2. In the settings, paste the `[TOKEN]` from Step 1 into **`ApiToken`**
-3. Click OK and allow Algo Trading
-4. The panel shows **"Connected to D-Bridge"**
+3. Press **F4** to open MetaEditor
+4. Open `D_Bridge_Connector.mq5`, press **F7** to compile
+5. Open `D_Bridge_Panel.mq5`, press **F7** to compile
+6. Go back to MetaTrader
+
+## Step 5 — Start the connector
+
+The connector is the part that actually places trades. It must be running.
+
+1. In the Navigator, find **Expert Advisors → Binary → D_Bridge_Connector**
+2. Drag it onto **any one chart** — the symbol does not matter
+3. In the settings:
+   - `ApiBaseUrl` → `http://127.0.0.1:8765`
+   - `ApiToken` → paste the `[TOKEN]` from Step 1
+4. Click OK and allow Algo Trading
+5. The Experts journal shows **"D-Bridge connector running"**
+
+Leave it attached. If you remove it, the panel cannot trade.
+
+## Step 6 — Attach the panel
+
+1. In the Navigator, find **Indicators → Binary → D_Bridge_Panel**
+2. Drag it onto a **volatility, boom or crash** chart
+3. The panel shows **"Connected to D-Bridge"**
+
+No settings are needed on the panel — it reaches the bridge through the
+connector, not the network.
+
+Because the panel is an indicator, you can put it on the same chart as your own
+Expert Advisor.
 
 Use a **volatility, boom or crash** chart. Deriv's Options product does not
 offer plain forex pairs, so `EURUSD` will be rejected as unavailable.
