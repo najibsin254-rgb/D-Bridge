@@ -133,6 +133,9 @@ PROPOSAL_TIMEOUT = 20
 BUY_TIMEOUT = 25
 CONTRACT_POLL_INTERVAL = 5
 TRADE_API_HEADER = "X-D-Bridge-Token"
+# A Deriv Personal Access Token is long-lived, so a pasted-token session is
+# treated as valid for a working day before the operator must paste it again.
+PAT_SESSION_SECONDS = 8 * 60 * 60
 
 # A retried POST /trade must never place a second real contract, so every
 # accepted request is memoised by its request_id and replayed on repeat.
@@ -872,12 +875,20 @@ def account_selection_snapshot():
 
 
 def initialise_trade_api_token():
-    """Create the per-run token that guards state-changing local endpoints.
+    """Create or restore the token that guards state-changing endpoints.
 
-    Any process on this machine can reach 127.0.0.1:8765, so requesting a trade
-    requires a secret that only the operator sees in the terminal.
+    A host restarts the process on every deploy and idle cycle. Regenerating
+    the token each time would silently invalidate the value pasted into the
+    MT5 panel, so an operator-supplied value takes precedence.
     """
     global trade_api_token
+
+    pinned = os.environ.get("D_BRIDGE_API_TOKEN", "").strip()
+    if pinned:
+        trade_api_token = pinned
+        print("[TOKEN] Using D_BRIDGE_API_TOKEN from the environment.")
+        return trade_api_token
+
     trade_api_token = secrets.token_urlsafe(32)
     return trade_api_token
 
@@ -1171,6 +1182,143 @@ async def home():
       API docs: <a href="/docs">/docs</a></p>
     </body></html>
     """
+
+
+class DerivTokenRequest(BaseModel):
+    """A Deriv Personal Access Token pasted by the operator."""
+    token: str = Field(..., min_length=8, max_length=512)
+    confirm: bool = False
+
+
+def set_last_error(message):
+    """Record and report a failure so /status and the terminal agree."""
+    global last_error
+    last_error = message
+    print(f"[AUTH][ERROR] {message}")
+
+
+def activate_deriv_session(token, expires_in, source):
+    """Commit an authenticated Deriv session. Shared by OAuth and token login."""
+    global access_token, token_expires_at, accounts_cache
+    global last_error, last_login_utc
+    global selected_account_id, selected_account_type, selected_account_display
+
+    retrieved_accounts = fetch_accounts(token)
+
+    access_token = token
+    token_expires_at = time.time() + expires_in
+    accounts_cache = retrieved_accounts
+    with account_selection_lock:
+        selected_account_id = None
+        selected_account_type = None
+        selected_account_display = None
+    last_login_utc = datetime.now(timezone.utc).isoformat()
+    last_error = None
+
+    start_balance_monitor(token, retrieved_accounts, token_expires_at)
+
+    print(f"\n[CONNECTED] Deriv authentication successful via {source}.")
+    print(f"[CONNECTED] Retrieved {len(retrieved_accounts)} account(s):")
+    for account in retrieved_accounts:
+        view = safe_account_view(account)
+        print(
+            f"  - {str(view.get('account_type') or '?').upper()} | "
+            f"{view.get('account_id') or 'Unknown ID'} | "
+            f"{view.get('currency') or '?'} | {view.get('status') or '?'}"
+        )
+    print("[AUTH] Token held in memory; the value is not displayed.")
+    return retrieved_accounts
+
+
+TRADING_SCOPE_HINT = (
+    "The token must be created with the <strong>trade</strong> scope, "
+    "otherwise Deriv will refuse to place contracts."
+)
+
+
+@app.get("/token", response_class=HTMLResponse)
+async def token_form():
+    """Paste a Deriv Personal Access Token instead of running OAuth."""
+    return f"""
+    <!doctype html><html><head><meta charset="utf-8">
+    <title>D-Bridge token login</title>
+    <style>
+      body{{font-family:Arial,sans-serif;max-width:620px;margin:50px auto;padding:0 20px;line-height:1.6}}
+      .card{{padding:22px;border:1px solid #ddd;border-radius:12px}}
+      input[type=password],input[type=text]{{width:100%;padding:10px;font-size:14px;
+        border:1px solid #ccc;border-radius:6px;box-sizing:border-box}}
+      button{{margin-top:14px;background:#1769aa;color:white;border:0;padding:12px 20px;
+        border-radius:7px;font-weight:bold;font-size:14px;cursor:pointer}}
+      code{{background:#f3f3f3;padding:2px 5px;border-radius:4px}}
+      .warn{{background:#fff8e1;border-left:4px solid #e0a300;padding:12px;border-radius:6px}}
+    </style></head><body>
+    <h1>D-Bridge token login</h1>
+    <div class="card">
+      <p>Connect any Deriv account without the browser round-trip.</p>
+      <form method="post" action="/token">
+        <label><strong>Deriv Personal Access Token</strong></label>
+        <input type="password" name="token" placeholder="paste the token" autocomplete="off">
+        <p><small>Create one at
+          <a href="https://app.deriv.com/account/api-token" target="_blank" rel="noopener">
+          app.deriv.com &rarr; Settings &rarr; API token</a>.
+          Tick the <strong>trade</strong> scope.</small></p>
+        <button type="submit">CONNECT</button>
+      </form>
+      <div class="warn"><small>{TRADING_SCOPE_HINT}</small></div>
+    </div>
+    <p><a href="/">D-Bridge home</a> · <a href="/connect">Browser login instead</a></p>
+    </body></html>
+    """
+
+
+@app.post("/token", response_model=None)
+async def token_login(request: Request):
+    """Accept a Deriv PAT from the HTML form or from JSON."""
+    content_type = request.headers.get("content-type", "")
+
+    if "application/json" in content_type:
+        try:
+            body = DerivTokenRequest(**await request.json())
+        except Exception:  # noqa: BLE001
+            raise HTTPException(status_code=422, detail="Invalid JSON body.") from None
+        token_value = body.token.strip()
+        as_html = False
+    else:
+        form = await request.form()
+        token_value = str(form.get("token", "")).strip()
+        as_html = True
+
+    if not token_value:
+        raise HTTPException(status_code=400, detail="A token is required.")
+
+    # A PAT is long-lived; treat it as valid for its practical session life.
+    try:
+        accounts_found = activate_deriv_session(
+            token_value, PAT_SESSION_SECONDS, "Personal Access Token"
+        )
+    except Exception as error:  # noqa: BLE001
+        detail = (
+            str(error) if isinstance(error, RuntimeError)
+            else f"{type(error).__name__}: could not use that token."
+        )
+        set_last_error(detail)
+        if as_html:
+            return HTMLResponse(
+                "<h2>D-Bridge could not use that token</h2>"
+                f"<pre>{html.escape(detail)}</pre>"
+                '<p><a href="/token">Try another token</a></p>',
+                status_code=400,
+            )
+        raise HTTPException(status_code=400, detail=detail) from error
+
+    if as_html:
+        return RedirectResponse("/", status_code=303)
+
+    return {
+        "authenticated": True,
+        "account_count": len(accounts_found),
+        "accounts": [safe_account_view(item) for item in accounts_found],
+    }
 
 
 @app.get("/connect")

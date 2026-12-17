@@ -7,12 +7,25 @@ MT5 supplies the chart and the click. This service holds the Deriv session and
 talks to Deriv's Options API. Deriv's response is the only source of truth for
 entry, expiry and outcome — the chart is never consulted for a settlement.
 
+## Two ways to run it
+
+| | Who runs the Python side | Who holds the Deriv token |
+|---|---|---|
+| **Local (recommended)** | Each user, on their own PC | That user's own machine |
+| **Hosted** | You run one instance | Your server's memory |
+
+Each user running their own local instance is the safer default: no shared
+credential, no server to maintain, and nothing to leak. See `INSTALL.md` for
+the local setup that ends users follow.
+
 ## Components
 
 | File | Role |
 |---|---|
 | `d_bridge.py` | FastAPI service: OAuth, balances, `/trade`, settlement, history |
 | `d_bridge_panel.mq5` | MT5 panel (CALL / PUT, stake, expiry) — lives in your MT5 `Experts` folder |
+| `START-D-BRIDGE.bat` | Windows launcher: builds its own environment on first run |
+| `INSTALL.md` | End-user setup guide |
 | `ws_probe.py` | Throwaway diagnostic for WebSocket closure codes |
 
 ## Run locally
