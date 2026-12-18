@@ -1461,7 +1461,7 @@ async def oauth_callback(request: Request):
         )
 
 
-@app.get("/status")
+@app.api_route("/status", methods=["GET", "HEAD"])
 async def status():
     authenticated = bool(
         access_token and token_expires_at and time.time() < token_expires_at
